@@ -1,0 +1,76 @@
+# 墨叶阅读 (InkLeaf Reader)
+
+一个基于 **Kotlin + Jetpack Compose (Material 3) + Room** 构建的 Android 电子书阅读器项目，支持本地与在线导入 `TXT` / `EPUB` 电子书，并自动持久化记录阅读进度。
+
+## 核心功能
+
+1. **导入本地 TXT / EPUB 文件**
+   - 通过 Android 系统文件选择器（Storage Access Framework）选取 `.txt` 或 `.epub` 文件。
+   - 自动识别文件格式（结合魔数校验与扩展名/MIME），计算 SHA-256 防止重复导入，并将书籍拷贝至应用私有目录 `files/books/`。
+   - **TXT 解析**：自动识别 UTF-8 / UTF-16 / GB18030(GBK) 中文编码，智能匹配中文章节（`第X章/回/卷`、序章、楔子等）与英文章节（`Chapter X`）；无明显章节标题时按段落自动切分虚拟章节。
+   - **EPUB 解析**：解析 `META-INF/container.xml`、`content.opf`、EPUB 2 `toc.ncx` 与 EPUB 3 `nav` 目录，提取书名、作者、封面图片、各章节 XHTML 正文与内嵌插图（支持 `<img>`、`<figure>/<figcaption>` 及 `<svg><image>`，点击插图可全屏缩放预览）。
+
+2. **下载并导入在线 TXT / EPUB 文件**
+   - 基于 OkHttp 流式下载 HTTP / HTTPS 链接的电子书文件，实时展示下载字节数、进度条并支持随时取消。
+   - 下载完成后自动解析元数据、提取封面并导入书架（内置公版书示例链接，方便快速测试）。
+
+3. **阅读进度记录与多种翻页体验**
+   - 使用 Room 数据库持久化每本书的阅读进度（当前章节索引、章节标题、段落索引、偏移量、全书百分比、最近阅读时间）。
+   - 支持 **左右翻页**（基于 `TextMeasurer` 精准分页 + 左右滑动 / 点击左右区域翻页）与 **上下滚动** 两种阅读模式切换。
+   - **无缝跨章节**：左右翻页滑至章节首尾自动无缝切换上一章末页/下一章首页；上下滚动到达章节首尾继续下拉/上拉即可跨章节跳转。
+   - 支持目录跳转与字号、行距、翻页模式、纸白/羊皮纸/夜间主题设置。
+
+## 项目结构
+
+```text
+app/src/main/java/com/inkleaf/reader/
+├── MainActivity.kt                  # Compose Navigation 入口（书架 <-> 阅读器）
+├── ReaderApplication.kt             # Application 与手动依赖注入容器
+├── di/AppContainer.kt               # Room、OkHttp、Parser、Repository 装配
+├── model/                           # BookFormat, BookChapter, ReaderSettings, DownloadState 等领域模型
+├── data/
+│   ├── local/                       # Room Entity / DAO / Database / ReaderPreferences
+│   ├── network/BookDownloader.kt    # OkHttp 流式下载与进度/取消控制
+│   ├── parser/                      # CharsetDetector, TxtParser, EpubParser, ProgressCalculator
+│   └── repository/BookRepository.kt # 导入、下载、去重、章节加载、进度保存协调层
+└── ui/
+    ├── bookshelf/                   # BookshelfScreen, BookshelfViewModel, OnlineDownloadDialog
+    ├── reader/                      # ReaderScreen, ReaderViewModel（目录、设置、进度恢复）
+    └── theme/                       # Material 3 主题与阅读器护眼配色
+```
+
+## 构建与运行环境要求
+
+- **Android Studio**：Ladybug (2024.2) 或更高版本
+- **JDK**：Java 17（项目 `.sdkmanrc` 固定为 `17.0.21.1+2-tem`）
+- **Android SDK**：Compile SDK 35 / Min SDK 26 / Target SDK 35
+- **Gradle**：8.9（已生成完整 `gradlew` 与 `gradle/wrapper/gradle-wrapper.jar`）
+
+### 独立隔离环境使用说明（不污染系统默认 JDK 8）
+
+本机已通过 SDKMAN! (`~/.sdkman`) 安装并固定了项目独立的构建工具链，同时系统默认 `java` 仍保持为 JDK 8 (`TencentKona-8.0.20-432`)，互不冲突：
+
+- **`.sdkmanrc`**：声明项目专属 `java=17.0.21.1+2-tem` 与 `gradle=8.9`
+- **`.local-env/android-sdk/`**：项目本地隔离的 Android SDK 35（由 `local.properties` 指向）
+- **`.local-env/gradle-home/`**：项目本地隔离的 Gradle 缓存目录
+- **`./run-gradle.sh`**：在独立子 Shell 中自动加载环境并运行 `./gradlew`，不修改当前 Shell 变量
+- **`source ./env.sh`**：仅在当前终端会话中激活项目专属的 JDK 17、Gradle 8.9 和 `ANDROID_HOME`
+
+常用命令：
+
+```bash
+# 运行全部 JVM 单元测试（不污染当前 Shell 环境）
+./run-gradle.sh testDebugUnitTest
+
+# 构建 Debug APK（输出至 app/build/outputs/apk/debug/app-debug.apk）
+./run-gradle.sh assembleDebug
+
+# 构建已签名的 Release 正式包（输出至 app/build/outputs/apk/release/app-release.apk）
+./run-gradle.sh assembleRelease
+```
+
+### Android Studio 打开方式
+
+1. 使用 Android Studio 打开项目根目录 `/data/prod/antigravity/inkleaf-reader`。
+2. 等待 Gradle Sync 完成。
+3. 连接真机或启动 Android 8.0 (API 26)+ 模拟器，点击 **Run** 运行。
