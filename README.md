@@ -74,3 +74,7 @@ app/src/main/java/com/inkleaf/reader/
 1. 使用 Android Studio 打开项目根目录 `/data/prod/antigravity/inkleaf-reader`。
 2. 等待 Gradle Sync 完成。
 3. 连接真机或启动 Android 8.0 (API 26)+ 模拟器，点击 **Run** 运行。
+
+## License
+
+本项目原创软件代码采用 MIT License。通过应用导入或下载的电子书及其他第三方内容不属于本项目授权范围，其版权和许可仍归各自权利人所有。
