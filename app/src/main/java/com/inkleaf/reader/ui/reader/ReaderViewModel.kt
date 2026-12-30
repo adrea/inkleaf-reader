@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.inkleaf.reader.data.local.BookEntity
 import com.inkleaf.reader.data.local.ReaderPreferences
+import com.inkleaf.reader.data.parser.EpubParser
 import com.inkleaf.reader.data.parser.ProgressCalculator
 import com.inkleaf.reader.data.repository.BookRepository
 import com.inkleaf.reader.model.BookChapter
@@ -32,6 +33,8 @@ data class ReaderUiState(
     val currentChapterIndex: Int = 0,
     val blocks: List<ChapterBlock> = emptyList(),
     val isComicBook: Boolean = false,
+    val isWebtoonComic: Boolean = false,
+    val readingModeOverride: ReadingMode? = null,
     val comicPages: List<ComicPage> = emptyList(),
     val currentComicPageIndex: Int = 0,
     val comicJumpVersion: Int = 0,
@@ -50,6 +53,10 @@ data class ReaderUiState(
 
     val nextChapterTitle: String?
         get() = chapters.getOrNull(currentChapterIndex + 1)?.title
+
+    fun effectiveReadingMode(globalMode: ReadingMode): ReadingMode {
+        return readingModeOverride ?: if (isWebtoonComic) ReadingMode.VERTICAL_SCROLL else globalMode
+    }
 }
 
 /**
@@ -109,6 +116,7 @@ class ReaderViewModel(
                         )
                         val activePage = comicPages[targetPageIndex]
                         val initialPercent = computeComicPercent(targetPageIndex, comicPages.size)
+                        val isWebtoon = EpubParser.isWebtoonComic(comicPages)
                         _uiState.update { state ->
                             state.copy(
                                 isLoading = false,
@@ -117,6 +125,8 @@ class ReaderViewModel(
                                 currentChapterIndex = activePage.chapterIndex.coerceIn(0, chapters.lastIndex),
                                 blocks = emptyList(),
                                 isComicBook = true,
+                                isWebtoonComic = isWebtoon,
+                                readingModeOverride = null,
                                 comicPages = comicPages,
                                 currentComicPageIndex = targetPageIndex,
                                 comicJumpVersion = state.comicJumpVersion + 1,
@@ -432,6 +442,11 @@ class ReaderViewModel(
         return repository.loadBookImage(book, entryPath)
     }
 
+    suspend fun loadComicPage(page: ComicPage): Bitmap? {
+        val book = _uiState.value.book ?: return null
+        return repository.loadComicPageBitmap(book, page)
+    }
+
     fun updateFontSize(sizeSp: Float) {
         preferences.updateFontSize(sizeSp)
     }
@@ -445,7 +460,11 @@ class ReaderViewModel(
     }
 
     fun updateReadingMode(mode: ReadingMode) {
-        preferences.updateReadingMode(mode)
+        if (_uiState.value.isWebtoonComic) {
+            _uiState.update { it.copy(readingModeOverride = mode) }
+        } else {
+            preferences.updateReadingMode(mode)
+        }
     }
 
     private fun computePercent(

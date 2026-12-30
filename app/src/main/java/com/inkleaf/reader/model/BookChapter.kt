@@ -16,12 +16,29 @@ data class BookChapter(
 )
 
 /**
- * Represents a single full-page image inside a fixed-layout / comic EPUB.
+ * Represents a single renderable image page (or vertical tile slice of a tall webtoon strip)
+ * inside a fixed-layout / comic / webtoon EPUB.
  */
 data class ComicPage(
     val globalPageIndex: Int,
     val chapterIndex: Int,
     val chapterTitle: String,
     val pageIndexInChapter: Int,
-    val entryPath: String
-)
+    val entryPath: String,
+    val imageWidth: Int = 0,
+    val imageHeight: Int = 0,
+    val cropTopPx: Int = 0,
+    val cropHeightPx: Int = 0
+) {
+    val hasCropRegion: Boolean
+        get() = cropHeightPx > 0 && imageWidth > 0 && imageHeight > 0
+
+    val displayWidth: Int
+        get() = imageWidth
+
+    val displayHeight: Int
+        get() = if (cropHeightPx > 0) cropHeightPx else imageHeight
+
+    val cacheKey: String
+        get() = if (hasCropRegion) "$entryPath#$cropTopPx:$cropHeightPx" else entryPath
+}

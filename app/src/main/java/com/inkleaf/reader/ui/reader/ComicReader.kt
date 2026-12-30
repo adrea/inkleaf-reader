@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +27,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,6 +51,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -79,7 +83,7 @@ fun ComicHorizontalReader(
     onHideControls: () -> Unit,
     onPageChanged: (Int) -> Unit,
     onFlushProgress: (Int) -> Unit,
-    onLoadIllustration: suspend (String) -> Bitmap?
+    onLoadComicPage: suspend (ComicPage) -> Bitmap?
 ) {
     val pages = uiState.comicPages
     if (pages.isEmpty()) return
@@ -142,7 +146,7 @@ fun ComicHorizontalReader(
             isActivePage = isActivePage,
             palette = palette,
             controlsVisible = controlsVisible,
-            onLoadIllustration = onLoadIllustration,
+            onLoadComicPage = onLoadComicPage,
             onZoomStateChanged = { zoomed ->
                 if (isActivePage) {
                     isCurrentPageZoomed = zoomed
@@ -173,7 +177,7 @@ private fun ZoomableComicPage(
     isActivePage: Boolean,
     palette: ReaderPalette,
     controlsVisible: Boolean,
-    onLoadIllustration: suspend (String) -> Bitmap?,
+    onLoadComicPage: suspend (ComicPage) -> Bitmap?,
     onZoomStateChanged: (Boolean) -> Unit,
     onTapPrevious: () -> Unit,
     onTapNext: () -> Unit,
@@ -181,14 +185,14 @@ private fun ZoomableComicPage(
 ) {
     val loadState by produceState<ComicImageState>(
         initialValue = ComicImageState.Loading,
-        key1 = page.entryPath
+        key1 = page.cacheKey
     ) {
-        val bmp = onLoadIllustration(page.entryPath)
+        val bmp = onLoadComicPage(page)
         value = if (bmp != null) ComicImageState.Loaded(bmp) else ComicImageState.Failed
     }
 
-    var scale by remember(page.entryPath) { mutableFloatStateOf(1f) }
-    var offset by remember(page.entryPath) { mutableStateOf(Offset.Zero) }
+    var scale by remember(page.cacheKey) { mutableFloatStateOf(1f) }
+    var offset by remember(page.cacheKey) { mutableStateOf(Offset.Zero) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
 
     // Reset zoom when scrolling away from this page
@@ -203,7 +207,7 @@ private fun ZoomableComicPage(
         modifier = Modifier
             .fillMaxSize()
             .onSizeChanged { containerSize = it }
-            .pointerInput(page.entryPath, controlsVisible) {
+            .pointerInput(page.cacheKey, controlsVisible) {
                 detectTapGestures(
                     onDoubleTap = { tapOffset ->
                         if (loadState !is ComicImageState.Loaded) return@detectTapGestures
@@ -242,7 +246,7 @@ private fun ZoomableComicPage(
                     }
                 )
             }
-            .pointerInput(page.entryPath) {
+            .pointerInput(page.cacheKey) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     var panStarted = false
@@ -352,7 +356,7 @@ fun ComicVerticalReader(
     onToggleControls: () -> Unit,
     onPageChanged: (Int) -> Unit,
     onFlushProgress: (Int) -> Unit,
-    onLoadIllustration: suspend (String) -> Bitmap?,
+    onLoadComicPage: suspend (ComicPage) -> Bitmap?,
     onOpenImagePreview: (Bitmap, String?) -> Unit
 ) {
     val pages = uiState.comicPages
@@ -409,22 +413,32 @@ fun ComicVerticalReader(
         }
     }
 
+    val isWebtoon = uiState.isWebtoonComic
+    val showChapterHeaders = isWebtoon && uiState.chapters.size > 1
+
     LazyColumn(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        contentPadding = if (isWebtoon) {
+            PaddingValues(top = 0.dp, bottom = 16.dp)
+        } else {
+            PaddingValues(top = 4.dp, bottom = 20.dp)
+        },
+        verticalArrangement = Arrangement.spacedBy(if (isWebtoon) 0.dp else 4.dp)
     ) {
         itemsIndexed(
             items = pages,
-            key = { _, page -> "${page.globalPageIndex}_${page.entryPath}" }
+            key = { _, page -> "${page.globalPageIndex}_${page.cacheKey}" }
         ) { _, page ->
             ComicVerticalPageItem(
                 page = page,
+                showChapterDivider = showChapterHeaders &&
+                    page.pageIndexInChapter == 0 &&
+                    page.globalPageIndex > 0,
                 palette = palette,
-                onLoadIllustration = onLoadIllustration,
+                onLoadComicPage = onLoadComicPage,
                 onTap = onToggleControls,
                 onDoubleTapImage = { bmp ->
                     onOpenImagePreview(bmp, "第 ${page.globalPageIndex + 1} / ${pages.size} 页")
@@ -437,83 +451,117 @@ fun ComicVerticalReader(
 @Composable
 private fun ComicVerticalPageItem(
     page: ComicPage,
+    showChapterDivider: Boolean,
     palette: ReaderPalette,
-    onLoadIllustration: suspend (String) -> Bitmap?,
+    onLoadComicPage: suspend (ComicPage) -> Bitmap?,
     onTap: () -> Unit,
     onDoubleTapImage: (Bitmap) -> Unit
 ) {
     val loadState by produceState<ComicImageState>(
         initialValue = ComicImageState.Loading,
-        key1 = page.entryPath
+        key1 = page.cacheKey
     ) {
-        val bmp = onLoadIllustration(page.entryPath)
+        val bmp = onLoadComicPage(page)
         value = if (bmp != null) ComicImageState.Loaded(bmp) else ComicImageState.Failed
     }
 
-    when (val state = loadState) {
-        ComicImageState.Loading -> {
-            Box(
+    val placeholderRatio = if (page.displayWidth > 0 && page.displayHeight > 0) {
+        (page.displayWidth.toFloat() / page.displayHeight.toFloat()).coerceIn(0.05f, 200f)
+    } else {
+        0.71f
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (showChapterDivider && page.chapterTitle.isNotBlank()) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(0.71f)
-                    .pointerInput(Unit) {
+                    .pointerInput(page.cacheKey) {
                         detectTapGestures(onTap = { onTap() })
-                    },
-                contentAlignment = Alignment.Center
+                    }
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                CircularProgressIndicator(
-                    color = palette.accent,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(26.dp)
+                HorizontalDivider(color = palette.secondaryText.copy(alpha = 0.25f))
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = page.chapterTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.secondaryText,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        is ComicImageState.Loaded -> {
-            val bmp = state.bitmap
-            val ratio = if (bmp.height > 0) {
-                (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.25f, 4f)
-            } else {
-                0.71f
-            }
-            Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = "第 ${page.globalPageIndex + 1} 页",
-                contentScale = ContentScale.FillWidth,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(ratio)
-                    .pointerInput(page.entryPath) {
-                        detectTapGestures(
-                            onTap = { onTap() },
-                            onDoubleTap = { onDoubleTapImage(bmp) }
+        when (val state = loadState) {
+            ComicImageState.Loading -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(placeholderRatio)
+                        .pointerInput(page.cacheKey) {
+                            detectTapGestures(onTap = { onTap() })
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (placeholderRatio < 4f) {
+                        CircularProgressIndicator(
+                            color = palette.accent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(26.dp)
                         )
                     }
-            )
-        }
+                }
+            }
 
-        ComicImageState.Failed -> {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(160.dp)
-                    .pointerInput(Unit) {
-                        detectTapGestures(onTap = { onTap() })
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Rounded.BrokenImage,
-                        contentDescription = null,
-                        tint = palette.secondaryText
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "无法加载第 ${page.globalPageIndex + 1} 页",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.secondaryText
-                    )
+            is ComicImageState.Loaded -> {
+                val bmp = state.bitmap
+                val ratio = if (bmp.height > 0) {
+                    (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.05f, 200f)
+                } else {
+                    placeholderRatio
+                }
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "第 ${page.globalPageIndex + 1} 页",
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(ratio)
+                        .pointerInput(page.cacheKey) {
+                            detectTapGestures(
+                                onTap = { onTap() },
+                                onDoubleTap = { onDoubleTapImage(bmp) }
+                            )
+                        }
+                )
+            }
+
+            ComicImageState.Failed -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(160.dp)
+                        .pointerInput(page.cacheKey) {
+                            detectTapGestures(onTap = { onTap() })
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Rounded.BrokenImage,
+                            contentDescription = null,
+                            tint = palette.secondaryText
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "无法加载第 ${page.globalPageIndex + 1} 页",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.secondaryText
+                        )
+                    }
                 }
             }
         }

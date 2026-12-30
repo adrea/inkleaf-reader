@@ -110,6 +110,8 @@ class EpubParser {
         if (chapters.isEmpty()) return emptyList()
         ZipFile(file).use { zip ->
             val pages = mutableListOf<ComicPage>()
+            val dimensionCache = mutableMapOf<String, ImageDimensionReader.Dimensions?>()
+
             for (chapter in chapters) {
                 val hrefs = chapter.pageHrefs.ifEmpty { listOfNotNull(chapter.href) }
                 var pageIndexInChapter = 0
@@ -120,20 +122,84 @@ class EpubParser {
                         suppressImageCaptions = true
                     )
                     blocks.filterIsInstance<ChapterBlock.Image>().forEach { image ->
-                        pages.add(
-                            ComicPage(
-                                globalPageIndex = pages.size,
-                                chapterIndex = chapter.index,
-                                chapterTitle = chapter.title,
-                                pageIndexInChapter = pageIndexInChapter++,
-                                entryPath = image.entryPath
+                        val dims = dimensionCache.getOrPut(image.entryPath) {
+                            readImageDimensions(zip, image.entryPath)
+                        }
+                        if (dims != null && isDegenerateSeamSliver(dims)) {
+                            return@forEach
+                        }
+                        val slices = computeVerticalTileSlices(dims)
+                        for ((cropTop, cropHeight) in slices) {
+                            pages.add(
+                                ComicPage(
+                                    globalPageIndex = pages.size,
+                                    chapterIndex = chapter.index,
+                                    chapterTitle = chapter.title,
+                                    pageIndexInChapter = pageIndexInChapter++,
+                                    entryPath = image.entryPath,
+                                    imageWidth = dims?.width ?: 0,
+                                    imageHeight = dims?.height ?: 0,
+                                    cropTopPx = cropTop,
+                                    cropHeightPx = cropHeight
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }
             return pages
         }
+    }
+
+    private fun readImageDimensions(zip: ZipFile, entryPath: String): ImageDimensionReader.Dimensions? {
+        val entry = zip.getEntry(entryPath)
+            ?: zip.entries().asSequence().firstOrNull { it.name.equals(entryPath, ignoreCase = true) }
+            ?: return null
+        return runCatching {
+            zip.getInputStream(entry).use { ImageDimensionReader.readDimensions(it) }
+        }.getOrNull()
+    }
+
+    /**
+     * Filters out tiny solid-color seam artifacts (e.g. 720x1, 720x5, 720x14)
+     * left over when webtoon strips are sliced at fixed pixel intervals.
+     */
+    private fun isDegenerateSeamSliver(dims: ImageDimensionReader.Dimensions): Boolean {
+        return dims.height in 1..MAX_DEGENERATE_SLIVER_HEIGHT_PX &&
+            dims.width >= dims.height * DEGENERATE_SLIVER_MIN_ASPECT_RATIO
+    }
+
+    /**
+     * Splits tall vertical webtoon strips (e.g. 720x4200) evenly into GPU-safe,
+     * screen-friendly vertical tiles so they decode at full sharpness without
+     * exceeding Android's GL_MAX_TEXTURE_SIZE or shrinking to tiny ribbons.
+     * Standard manga/book pages remain untouched as a single (0, 0) full-image entry.
+     */
+    private fun computeVerticalTileSlices(dims: ImageDimensionReader.Dimensions?): List<Pair<Int, Int>> {
+        if (dims == null || dims.width <= 0 || dims.height <= 0) {
+            return listOf(0 to 0)
+        }
+        val aspectHeightToWidth = dims.height.toFloat() / dims.width.toFloat()
+        val maxTileHeight = minOf(
+            MAX_WEBTOON_TILE_HEIGHT_PX,
+            (dims.width * WEBTOON_TILE_TARGET_RATIO).toInt().coerceAtLeast(MIN_WEBTOON_TILE_HEIGHT_PX)
+        )
+        if (aspectHeightToWidth <= WEBTOON_TALL_STRIP_RATIO || dims.height <= maxTileHeight) {
+            return listOf(0 to 0)
+        }
+
+        val tileCount = ((dims.height + maxTileHeight - 1) / maxTileHeight).coerceAtLeast(2)
+        val baseTileHeight = (dims.height + tileCount - 1) / tileCount
+        val slices = ArrayList<Pair<Int, Int>>(tileCount)
+        var top = 0
+        while (top < dims.height) {
+            val h = minOf(baseTileHeight, dims.height - top)
+            if (h > 0) {
+                slices.add(top to h)
+            }
+            top += h
+        }
+        return slices.ifEmpty { listOf(0 to 0) }
     }
 
     fun loadChapterParagraphs(file: File, chapter: BookChapter): List<String> {
@@ -574,8 +640,12 @@ class EpubParser {
     ): Boolean {
         if (spineItems.isEmpty()) return false
 
-        val sampleIndices = selectSampleIndices(spineItems.size, maxSamples = 8)
+        val sampleIndices = selectSampleIndices(spineItems.size, maxSamples = 12)
         var imageOnlyCount = 0
+        var imageDominantCount = 0
+        var contentSampleCount = 0
+        var totalSampledImages = 0
+        var totalBodyTextChars = 0
         var hasAnyImage = false
 
         for (idx in sampleIndices) {
@@ -584,18 +654,45 @@ class EpubParser {
                 href = spineItems[idx].path,
                 suppressImageCaptions = true
             )
-            val hasImage = blocks.any { it is ChapterBlock.Image }
-            val hasText = blocks.any { it is ChapterBlock.Text }
-            if (hasImage) hasAnyImage = true
-            if (hasImage && !hasText) imageOnlyCount++
+            val imageCount = blocks.count { it is ChapterBlock.Image }
+            val bodyTextChars = blocks.filterIsInstance<ChapterBlock.Text>()
+                .filter { !it.isHeading }
+                .sumOf { it.text.length }
+            val totalTextChars = blocks.filterIsInstance<ChapterBlock.Text>()
+                .sumOf { it.text.length }
+
+            if (imageCount > 0) hasAnyImage = true
+            if (imageCount > 0 && totalTextChars == 0) imageOnlyCount++
+
+            // Ignore empty/heading-only frontmatter pages (e.g. empty intro.html) when measuring content ratio
+            if (imageCount > 0 || bodyTextChars > 0) {
+                contentSampleCount++
+                totalSampledImages += imageCount
+                totalBodyTextChars += bodyTextChars
+                val isImageDominant = (imageCount >= 1 && totalTextChars == 0) ||
+                    (imageCount >= 3 && bodyTextChars == 0) ||
+                    (imageCount >= 5 && bodyTextChars <= 80)
+                if (isImageDominant) {
+                    imageDominantCount++
+                }
+            }
         }
 
         if (opf.isFixedLayout) {
             return hasAnyImage && imageOnlyCount * 2 >= sampleIndices.size
         }
 
-        // Heuristic fallback for untagged image-only comic EPUBs
-        return spineItems.size >= 5 && imageOnlyCount * 5 >= sampleIndices.size * 4
+        // Heuristic 1: untagged 1-page-per-spine image-only comic EPUBs
+        if (spineItems.size >= 5 && imageOnlyCount * 5 >= sampleIndices.size * 4) {
+            return true
+        }
+
+        // Heuristic 2: chapter-bundled comic / webtoon EPUBs (e.g. Legado exports where each
+        // chapter XHTML has only a short heading plus many vertical strip images)
+        return contentSampleCount > 0 &&
+            totalSampledImages >= 10 &&
+            totalBodyTextChars <= 200 &&
+            imageDominantCount * 3 >= contentSampleCount * 2
     }
 
     private fun selectSampleIndices(total: Int, maxSamples: Int): List<Int> {
@@ -645,25 +742,27 @@ class EpubParser {
             )
         }
 
-        val chapters = mutableListOf<BookChapter>()
+        val rawChapters = mutableListOf<BookChapter>()
 
         // Ensure leading pages before the first TOC anchor are not dropped
         val firstAnchorIdx = anchors.first().first
         if (firstAnchorIdx > 0) {
             val leadingPaths = spineItems.subList(0, firstAnchorIdx).map { it.path }
-            val leadingTitle = extractTitleFromXhtml(zip, leadingPaths.first())
-                ?.takeUnless { PAGE_TITLE_REGEX.matches(it.trim()) }
-                ?: "封面"
-            chapters.add(
-                BookChapter(
-                    index = chapters.size,
-                    title = leadingTitle,
-                    href = leadingPaths.first(),
-                    pageHrefs = leadingPaths,
-                    startPageIndex = 0,
-                    isImageComic = true
+            if (sliceHasAnyImage(zip, leadingPaths)) {
+                val leadingTitle = extractTitleFromXhtml(zip, leadingPaths.first())
+                    ?.takeUnless { PAGE_TITLE_REGEX.matches(it.trim()) }
+                    ?: "封面"
+                rawChapters.add(
+                    BookChapter(
+                        index = rawChapters.size,
+                        title = leadingTitle,
+                        href = leadingPaths.first(),
+                        pageHrefs = leadingPaths,
+                        startPageIndex = 0,
+                        isImageComic = true
+                    )
                 )
-            )
+            }
         }
 
         for (i in anchors.indices) {
@@ -671,9 +770,10 @@ class EpubParser {
             val endExclusive = if (i + 1 < anchors.size) anchors[i + 1].first else spineItems.size
             if (startIdx >= endExclusive) continue
             val slicePaths = spineItems.subList(startIdx, endExclusive).map { it.path }
-            chapters.add(
+            if (!sliceHasAnyImage(zip, slicePaths)) continue
+            rawChapters.add(
                 BookChapter(
-                    index = chapters.size,
+                    index = rawChapters.size,
                     title = title,
                     href = slicePaths.first(),
                     pageHrefs = slicePaths,
@@ -683,7 +783,30 @@ class EpubParser {
             )
         }
 
-        return chapters
+        if (rawChapters.isEmpty()) {
+            return listOf(
+                BookChapter(
+                    index = 0,
+                    title = opf.title.ifBlank { "正文" },
+                    href = spineItems.first().path,
+                    pageHrefs = spineItems.map { it.path },
+                    startPageIndex = 0,
+                    isImageComic = true
+                )
+            )
+        }
+
+        return rawChapters
+    }
+
+    private fun sliceHasAnyImage(zip: ZipFile, hrefs: List<String>): Boolean {
+        for (href in hrefs) {
+            val blocks = extractBlocksFromEntry(zip = zip, href = href, suppressImageCaptions = true)
+            if (blocks.any { it is ChapterBlock.Image }) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun parseOrderedTocEntries(zip: ZipFile, opf: OpfPackage): List<Pair<String, String>> {
@@ -916,5 +1039,29 @@ class EpubParser {
         private val MEDIA_TAGS = setOf("img", "svg", "image")
         private val LOOKS_LIKE_FILENAME_REGEX = Regex("^[\\w\\-. /]+\\.(jpg|jpeg|png|gif|webp|svg|bmp)$", RegexOption.IGNORE_CASE)
         private val PAGE_TITLE_REGEX = Regex("^(第\\s*\\d+\\s*[页頁]|page\\s*\\d+|p\\.?\\s*\\d+|\\d+)$", RegexOption.IGNORE_CASE)
+
+        private const val MAX_DEGENERATE_SLIVER_HEIGHT_PX = 16
+        private const val DEGENERATE_SLIVER_MIN_ASPECT_RATIO = 20
+        private const val WEBTOON_TALL_STRIP_RATIO = 2.2f
+        private const val WEBTOON_TILE_TARGET_RATIO = 2.2f
+        private const val MIN_WEBTOON_TILE_HEIGHT_PX = 1400
+        private const val MAX_WEBTOON_TILE_HEIGHT_PX = 2048
+
+        /**
+         * Determines whether a comic's pages represent a continuous vertical-strip webtoon (条漫),
+         * based on the original image dimensions (tall aspect ratios or tiled long strips).
+         */
+        fun isWebtoonComic(pages: List<ComicPage>): Boolean {
+            if (pages.isEmpty()) return false
+            val uniqueSizedImages = pages
+                .filter { it.imageWidth > 0 && it.imageHeight > 0 }
+                .distinctBy { it.entryPath }
+            if (uniqueSizedImages.isEmpty()) return false
+
+            val tallStripCount = uniqueSizedImages.count {
+                it.imageHeight.toFloat() / it.imageWidth.toFloat() >= WEBTOON_TALL_STRIP_RATIO
+            }
+            return tallStripCount >= 3 || tallStripCount * 5 >= uniqueSizedImages.size
+        }
     }
 }

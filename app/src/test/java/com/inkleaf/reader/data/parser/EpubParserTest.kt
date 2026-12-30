@@ -4,6 +4,7 @@ import com.inkleaf.reader.model.BookFormat
 import com.inkleaf.reader.model.ChapterBlock
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -179,6 +180,261 @@ class EpubParserTest {
         assertEquals(33, comicPages.size)
         assertEquals("OEBPS/images/01.webp", comicPages.first().entryPath)
         assertEquals("OEBPS/images/33.webp", comicPages.last().entryPath)
+    }
+
+    @Test
+    fun `detects untagged chapter-bundled webtoon epub and slices tall strips evenly`() {
+        val webtoonFile = createLegadoWebtoonEpub(tempFolder.newFile("webtoon.epub"))
+
+        val metadata = parser.parseMetadata(webtoonFile, "fallback")
+        assertEquals("Webtoon Sample", metadata.title)
+        assertEquals(3, metadata.totalChapters) // cover + ch1 + ch2 (empty intro skipped)
+
+        val chapters = parser.parseChapters(webtoonFile)
+        assertEquals(3, chapters.size)
+        assertTrue(chapters.all { it.isImageComic })
+        assertEquals(listOf("封面", "第1話", "第2話"), chapters.map { it.title })
+
+        val pages = parser.loadComicPages(webtoonFile, chapters)
+        assertTrue(EpubParser.isWebtoonComic(pages))
+
+        // Cover (300x420) stays untiled (1 page)
+        val coverPages = pages.filter { it.chapterIndex == 0 }
+        assertEquals(1, coverPages.size)
+        assertFalse(coverPages[0].hasCropRegion)
+        assertEquals(300, coverPages[0].displayWidth)
+        assertEquals(420, coverPages[0].displayHeight)
+
+        // Chapter 1: 5 tall 720x4200 strips -> 5 * 3 = 15 tiles of 720x1400, plus 720x5 seam sliver skipped
+        val ch1Pages = pages.filter { it.chapterIndex == 1 }
+        assertEquals(15, ch1Pages.size)
+        assertTrue(ch1Pages.all { it.hasCropRegion && it.displayWidth == 720 && it.displayHeight == 1400 })
+        assertEquals(listOf(0, 1400, 2800), ch1Pages.take(3).map { it.cropTopPx })
+
+        // Chapter 2: 5 tall 720x4200 strips -> 15 tiles + 1 normal 720x1175 image -> 16 pages
+        val ch2Pages = pages.filter { it.chapterIndex == 2 }
+        assertEquals(16, ch2Pages.size)
+        assertFalse(ch2Pages.last().hasCropRegion)
+        assertEquals(1175, ch2Pages.last().displayHeight)
+    }
+
+    @Test
+    fun `does not misclassify illustrated text novel as comic`() {
+        val novelFile = createIllustratedTextNovelEpub(tempFolder.newFile("light_novel.epub"))
+        val chapters = parser.parseChapters(novelFile)
+        assertEquals(6, chapters.size)
+        assertTrue(chapters.none { it.isImageComic })
+    }
+
+    @Test
+    fun `parses real webtoon epub 蝴蝶之梦 when present`() {
+        val realWebtoon = listOf(
+            File("../蝴蝶之梦.epub"),
+            File("蝴蝶之梦.epub")
+        ).firstOrNull { it.exists() } ?: return
+
+        val metadata = parser.parseMetadata(realWebtoon, realWebtoon.name)
+        assertEquals("蝴蝶之梦", metadata.title)
+        assertNotNull(metadata.coverBytes)
+        assertEquals(27, metadata.totalChapters) // 封面 + 第1話..第1季 最終話 (empty intro skipped)
+
+        val chapters = parser.parseChapters(realWebtoon)
+        assertEquals(27, chapters.size)
+        assertTrue(chapters.all { it.isImageComic })
+        assertEquals("封面", chapters.first().title)
+        assertEquals("第1話", chapters[1].title)
+
+        val pages = parser.loadComicPages(realWebtoon, chapters)
+        assertTrue(pages.size > 540)
+        assertTrue(EpubParser.isWebtoonComic(pages))
+
+        // Every chapter should have at least one renderable page
+        for (chapter in chapters) {
+            assertTrue(
+                "Chapter ${chapter.title} should have pages",
+                pages.any { it.chapterIndex == chapter.index }
+            )
+        }
+
+        // Every tile should stay safely within GPU texture height bounds and skip <=16px degenerate slivers
+        assertTrue(pages.all { it.displayHeight in 17..2048 })
+    }
+
+    private fun createLegadoWebtoonEpub(target: File): File {
+        val coverJpg = ImageDimensionReaderTest.buildJpegHeader(300, 420)
+        val tallStripJpg = ImageDimensionReaderTest.buildJpegHeader(720, 4200)
+        val normalStripJpg = ImageDimensionReaderTest.buildJpegHeader(720, 1175)
+        val seamSliverJpg = ImageDimensionReaderTest.buildJpegHeader(720, 5)
+
+        ZipOutputStream(FileOutputStream(target)).use { zip ->
+            fun addEntry(name: String, content: ByteArray) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(content)
+                zip.closeEntry()
+            }
+
+            addEntry("mimetype", "application/epub+zip".toByteArray(Charsets.UTF_8))
+            addEntry(
+                "META-INF/container.xml",
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles>
+                    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+                  </rootfiles>
+                </container>
+                """.trimIndent().toByteArray(Charsets.UTF_8)
+            )
+            addEntry(
+                "OEBPS/content.opf",
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <package version="2.0" unique-identifier="book-id" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+                  <metadata>
+                    <dc:title>Webtoon Sample</dc:title>
+                    <dc:creator> </dc:creator>
+                    <meta name="cover" content="cover"/>
+                  </metadata>
+                  <manifest>
+                    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+                    <item id="cover" href="Images/cover.jpg" media-type="image/jpeg"/>
+                    <item id="tall1" href="Images/tall1.jpg" media-type="image/jpeg"/>
+                    <item id="tall2" href="Images/tall2.jpg" media-type="image/jpeg"/>
+                    <item id="tall3" href="Images/tall3.jpg" media-type="image/jpeg"/>
+                    <item id="tall4" href="Images/tall4.jpg" media-type="image/jpeg"/>
+                    <item id="tall5" href="Images/tall5.jpg" media-type="image/jpeg"/>
+                    <item id="normal" href="Images/normal.jpg" media-type="image/jpeg"/>
+                    <item id="sliver" href="Images/sliver.jpg" media-type="image/jpeg"/>
+                    <item id="item_cover" href="Text/cover.html" media-type="application/xhtml+xml"/>
+                    <item id="intro" href="Text/intro.html" media-type="application/xhtml+xml"/>
+                    <item id="ch0" href="Text/chapter_0.html" media-type="application/xhtml+xml"/>
+                    <item id="ch1" href="Text/chapter_1.html" media-type="application/xhtml+xml"/>
+                  </manifest>
+                  <spine toc="ncx">
+                    <itemref idref="item_cover"/>
+                    <itemref idref="intro"/>
+                    <itemref idref="ch0"/>
+                    <itemref idref="ch1"/>
+                  </spine>
+                </package>
+                """.trimIndent().toByteArray(Charsets.UTF_8)
+            )
+            addEntry(
+                "OEBPS/toc.ncx",
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <ncx version="2005-1" xmlns="http://www.daisy.org/z3986/2005/ncx/">
+                  <navMap>
+                    <navPoint id="n1" playOrder="1"><navLabel><text>封面</text></navLabel><content src="Text/cover.html"/></navPoint>
+                    <navPoint id="n2" playOrder="2"><navLabel><text>内容简介</text></navLabel><content src="Text/intro.html"/></navPoint>
+                    <navPoint id="n3" playOrder="3"><navLabel><text>第1話</text></navLabel><content src="Text/chapter_0.html"/></navPoint>
+                    <navPoint id="n4" playOrder="4"><navLabel><text>第2話</text></navLabel><content src="Text/chapter_1.html"/></navPoint>
+                  </navMap>
+                </ncx>
+                """.trimIndent().toByteArray(Charsets.UTF_8)
+            )
+            addEntry("OEBPS/Images/cover.jpg", coverJpg)
+            for (i in 1..5) {
+                addEntry("OEBPS/Images/tall$i.jpg", tallStripJpg)
+            }
+            addEntry("OEBPS/Images/normal.jpg", normalStripJpg)
+            addEntry("OEBPS/Images/sliver.jpg", seamSliverJpg)
+            addEntry(
+                "OEBPS/Text/cover.html",
+                """<html><body><div class="pic"><img src="../Images/cover.jpg"/></div><h1>Webtoon Sample</h1><div>/ 著</div></body></html>"""
+                    .toByteArray(Charsets.UTF_8)
+            )
+            addEntry(
+                "OEBPS/Text/intro.html",
+                """<html><body><h1 class="head">内容简介</h1></body></html>""".toByteArray(Charsets.UTF_8)
+            )
+            addEntry(
+                "OEBPS/Text/chapter_0.html",
+                """
+                <html><body>
+                  <h2 class="head">第1話</h2>
+                  <div class="duokan-image-single"><img src="../Images/tall1.jpg"/></div>
+                  <div class="duokan-image-single"><img src="../Images/sliver.jpg"/></div>
+                  <div class="duokan-image-single"><img src="../Images/tall2.jpg"/></div>
+                  <div class="duokan-image-single"><img src="../Images/tall3.jpg"/></div>
+                  <div class="duokan-image-single"><img src="../Images/tall4.jpg"/></div>
+                  <div class="duokan-image-single"><img src="../Images/tall5.jpg"/></div>
+                </body></html>
+                """.trimIndent().toByteArray(Charsets.UTF_8)
+            )
+            addEntry(
+                "OEBPS/Text/chapter_1.html",
+                """
+                <html><body>
+                  <h2 class="head">第2話</h2>
+                  <div class="duokan-image-single"><img src="../Images/tall1.jpg"/></div>
+                  <div class="duokan-image-single"><img src="../Images/tall2.jpg"/></div>
+                  <div class="duokan-image-single"><img src="../Images/tall3.jpg"/></div>
+                  <div class="duokan-image-single"><img src="../Images/tall4.jpg"/></div>
+                  <div class="duokan-image-single"><img src="../Images/tall5.jpg"/></div>
+                  <div class="duokan-image-single"><img src="../Images/normal.jpg"/></div>
+                </body></html>
+                """.trimIndent().toByteArray(Charsets.UTF_8)
+            )
+        }
+        return target
+    }
+
+    private fun createIllustratedTextNovelEpub(target: File): File {
+        ZipOutputStream(FileOutputStream(target)).use { zip ->
+            fun addEntry(name: String, content: ByteArray) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(content)
+                zip.closeEntry()
+            }
+
+            addEntry("mimetype", "application/epub+zip".toByteArray(Charsets.UTF_8))
+            addEntry(
+                "META-INF/container.xml",
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles>
+                    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+                  </rootfiles>
+                </container>
+                """.trimIndent().toByteArray(Charsets.UTF_8)
+            )
+            val manifest = buildString {
+                appendLine("""<item id="img1" href="Images/art.jpg" media-type="image/jpeg"/>""")
+                for (i in 1..6) {
+                    appendLine("""<item id="ch$i" href="Text/ch$i.html" media-type="application/xhtml+xml"/>""")
+                }
+            }
+            val spine = (1..6).joinToString("\n") { """<itemref idref="ch$it"/>""" }
+            addEntry(
+                "OEBPS/content.opf",
+                """
+                <package version="2.0" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+                  <metadata><dc:title>Light Novel</dc:title><dc:creator>Author</dc:creator></metadata>
+                  <manifest>$manifest</manifest>
+                  <spine>$spine</spine>
+                </package>
+                """.trimIndent().toByteArray(Charsets.UTF_8)
+            )
+            addEntry("OEBPS/Images/art.jpg", ImageDimensionReaderTest.buildJpegHeader(800, 1200))
+            val prose = "这是一段轻小说正文内容，描述了主角在清晨走进森林的经过。".repeat(20)
+            for (i in 1..6) {
+                addEntry(
+                    "OEBPS/Text/ch$i.html",
+                    """
+                    <html><body>
+                      <h2>第${i}章</h2>
+                      <p>$prose</p>
+                      <div><img src="../Images/art.jpg"/></div>
+                      <p>$prose</p>
+                      <div><img src="../Images/art.jpg"/></div>
+                    </body></html>
+                    """.trimIndent().toByteArray(Charsets.UTF_8)
+                )
+            }
+        }
+        return target
     }
 
     private fun createFixedLayoutComicEpub(

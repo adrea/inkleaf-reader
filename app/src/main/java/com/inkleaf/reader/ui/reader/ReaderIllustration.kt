@@ -46,6 +46,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
@@ -84,10 +85,15 @@ fun ChapterIllustration(
     ) {
         when (val state = loadState) {
             ImageLoadState.Loading -> {
+                val placeholderHeight = if (maxHeight.isSpecified) {
+                    140.dp.coerceAtMost(maxHeight)
+                } else {
+                    140.dp
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(140.dp.coerceAtMost(maxHeight))
+                        .height(placeholderHeight)
                         .clip(RoundedCornerShape(10.dp))
                         .background(secondaryTextColor.copy(alpha = 0.08f)),
                     contentAlignment = Alignment.Center
@@ -103,7 +109,7 @@ fun ChapterIllustration(
             is ImageLoadState.Loaded -> {
                 val bmp = state.bitmap
                 val aspectRatio = if (bmp.height > 0) {
-                    (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.2f, 5f)
+                    (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.05f, 20f)
                 } else {
                     1f
                 }
@@ -112,7 +118,11 @@ fun ChapterIllustration(
                     contentAlignment = Alignment.Center
                 ) {
                     val widthBasedHeight = maxWidth / aspectRatio
-                    val targetHeight = widthBasedHeight.coerceAtMost(maxHeight)
+                    val targetHeight = if (maxHeight.isSpecified) {
+                        widthBasedHeight.coerceAtMost(maxHeight)
+                    } else {
+                        widthBasedHeight
+                    }
                     val targetWidth = (targetHeight * aspectRatio).coerceAtMost(maxWidth)
                     Image(
                         bitmap = bmp.asImageBitmap(),

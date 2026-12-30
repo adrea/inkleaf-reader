@@ -3,7 +3,10 @@ package com.inkleaf.reader.data.repository
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.util.LruCache
 import com.inkleaf.reader.data.local.BookDao
@@ -25,6 +28,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -232,6 +236,87 @@ class BookRepository(
         val decoded = decodeSampledBitmap(bytes, maxDimensionPx) ?: return@withContext null
         imageCache.put(cacheKey, decoded)
         decoded
+    }
+
+    suspend fun loadComicPageBitmap(
+        book: BookEntity,
+        page: ComicPage,
+        maxDimensionPx: Int = DEFAULT_IMAGE_MAX_DIMENSION_PX
+    ): Bitmap? {
+        if (!page.hasCropRegion) {
+            return loadBookImage(book, page.entryPath, maxDimensionPx)
+        }
+        return withContext(Dispatchers.IO) {
+            val cacheKey = "${book.id}:${page.cacheKey}:$maxDimensionPx"
+            imageCache.get(cacheKey)?.let { return@withContext it }
+
+            val file = File(book.filePath)
+            if (!file.exists()) return@withContext null
+
+            val bytes = parserFacade.loadImageBytes(file, book.format, page.entryPath) ?: return@withContext null
+            val decoded = decodeRegionBitmap(
+                bytes = bytes,
+                cropTopPx = page.cropTopPx,
+                cropHeightPx = page.cropHeightPx,
+                sourceHeightPx = page.imageHeight,
+                maxDimensionPx = maxDimensionPx
+            ) ?: return@withContext null
+            imageCache.put(cacheKey, decoded)
+            decoded
+        }
+    }
+
+    private fun decodeRegionBitmap(
+        bytes: ByteArray,
+        cropTopPx: Int,
+        cropHeightPx: Int,
+        sourceHeightPx: Int,
+        maxDimensionPx: Int
+    ): Bitmap? {
+        val regionDecoded = runCatching {
+            val decoder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                BitmapRegionDecoder.newInstance(ByteArrayInputStream(bytes))
+            } else {
+                @Suppress("DEPRECATION")
+                BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false)
+            } ?: return@runCatching null
+
+            try {
+                val imgWidth = decoder.width
+                val imgHeight = decoder.height
+                if (imgWidth <= 0 || imgHeight <= 0) return@runCatching null
+
+                val top = cropTopPx.coerceIn(0, (imgHeight - 1).coerceAtLeast(0))
+                val bottom = (top + cropHeightPx).coerceIn(top + 1, imgHeight)
+                val rect = Rect(0, top, imgWidth, bottom)
+
+                var sampleSize = 1
+                while (rect.width() / sampleSize > maxDimensionPx || rect.height() / sampleSize > maxDimensionPx) {
+                    sampleSize *= 2
+                }
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                decoder.decodeRegion(rect, options)
+            } finally {
+                decoder.recycle()
+            }
+        }.getOrNull()
+
+        if (regionDecoded != null) return regionDecoded
+
+        // Fallback for image formats unsupported by BitmapRegionDecoder (e.g. GIF)
+        return runCatching {
+            val full = decodeSampledBitmap(bytes, maxDimensionPx * 2) ?: return@runCatching null
+            if (sourceHeightPx <= 0 || full.height <= 1) return@runCatching full
+            val scale = full.height.toFloat() / sourceHeightPx.toFloat()
+            val top = (cropTopPx * scale).toInt().coerceIn(0, full.height - 1)
+            val height = (cropHeightPx * scale).toInt().coerceIn(1, full.height - top)
+            val cropped = Bitmap.createBitmap(full, 0, top, full.width, height)
+            if (cropped !== full) full.recycle()
+            cropped
+        }.getOrNull()
     }
 
     private fun decodeSampledBitmap(bytes: ByteArray, maxDimensionPx: Int): Bitmap? {

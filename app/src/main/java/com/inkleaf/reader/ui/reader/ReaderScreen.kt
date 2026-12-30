@@ -78,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -106,6 +107,7 @@ fun ReaderScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val palette = readerPaletteFor(settings.theme)
+    val activeReadingMode = uiState.effectiveReadingMode(settings.readingMode)
 
     var showControls by remember { mutableStateOf(false) }
     var showTocSheet by remember { mutableStateOf(false) }
@@ -157,7 +159,7 @@ fun ReaderScreen(
                             .fillMaxWidth()
                     ) {
                         if (uiState.isComicBook && uiState.comicPages.isNotEmpty()) {
-                            when (settings.readingMode) {
+                            when (activeReadingMode) {
                                 ReadingMode.HORIZONTAL_PAGING -> {
                                     ComicHorizontalReader(
                                         uiState = uiState,
@@ -167,7 +169,7 @@ fun ReaderScreen(
                                         onHideControls = { showControls = false },
                                         onPageChanged = viewModel::onComicPageChanged,
                                         onFlushProgress = viewModel::flushComicProgress,
-                                        onLoadIllustration = viewModel::loadIllustration
+                                        onLoadComicPage = viewModel::loadComicPage
                                     )
                                 }
 
@@ -178,13 +180,13 @@ fun ReaderScreen(
                                         onToggleControls = { showControls = !showControls },
                                         onPageChanged = viewModel::onComicPageChanged,
                                         onFlushProgress = viewModel::flushComicProgress,
-                                        onLoadIllustration = viewModel::loadIllustration,
+                                        onLoadComicPage = viewModel::loadComicPage,
                                         onOpenImagePreview = { bmp, cap -> previewImage = bmp to cap }
                                     )
                                 }
                             }
                         } else {
-                            when (settings.readingMode) {
+                            when (activeReadingMode) {
                                 ReadingMode.HORIZONTAL_PAGING -> {
                                     HorizontalPagedReader(
                                         uiState = uiState,
@@ -271,7 +273,7 @@ fun ReaderScreen(
                         val rightLabel = buildString {
                             if (uiState.isComicBook && uiState.comicPages.isNotEmpty()) {
                                 append("第 ${uiState.currentComicPageIndex + 1}/${uiState.comicPages.size} 页 · ")
-                            } else if (settings.readingMode == ReadingMode.HORIZONTAL_PAGING && pageStatusText.isNotEmpty()) {
+                            } else if (activeReadingMode == ReadingMode.HORIZONTAL_PAGING && pageStatusText.isNotEmpty()) {
                                 append(pageStatusText)
                                 append(" · ")
                             }
@@ -463,6 +465,13 @@ fun ReaderScreen(
             val tocState = rememberLazyListState(
                 initialFirstVisibleItemIndex = uiState.currentChapterIndex.coerceAtLeast(0)
             )
+            val chapterStartPageMap = remember(uiState.comicPages) {
+                buildMap {
+                    uiState.comicPages.forEachIndexed { idx, page ->
+                        putIfAbsent(page.chapterIndex, idx)
+                    }
+                }
+            }
             Column(modifier = Modifier.fillMaxWidth()) {
                 val tocHeader = if (uiState.isComicBook && uiState.comicPages.isNotEmpty()) {
                     "目录（共 ${uiState.chapters.size} 章 · ${uiState.comicPages.size} 页）"
@@ -508,10 +517,7 @@ fun ReaderScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             if (uiState.isComicBook) {
-                                val chapterStartPage = uiState.comicPages
-                                    .indexOfFirst { it.chapterIndex == index }
-                                    .takeIf { it >= 0 }
-                                    ?: chapter.startPageIndex
+                                val chapterStartPage = chapterStartPageMap[index] ?: chapter.startPageIndex
                                 Text(
                                     text = "第 ${chapterStartPage + 1} 页",
                                     style = MaterialTheme.typography.labelSmall,
@@ -561,7 +567,7 @@ fun ReaderScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ReadingMode.entries.forEach { mode ->
                             FilterChip(
-                                selected = settings.readingMode == mode,
+                                selected = activeReadingMode == mode,
                                 onClick = { viewModel.updateReadingMode(mode) },
                                 label = { Text(mode.label) }
                             )
@@ -603,7 +609,11 @@ fun ReaderScreen(
                     }
                 } else {
                     Text(
-                        text = "当前为漫画阅读模式：支持双指缩放、双击放大，可切换左右翻页或上下条漫滚动。",
+                        text = if (uiState.isWebtoonComic) {
+                            "当前为条漫阅读模式：已自动适配无缝上下长图滚动，支持双击放大，也可切换左右翻页。"
+                        } else {
+                            "当前为漫画阅读模式：支持双指缩放、双击放大，可切换左右翻页或上下条漫滚动。"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1208,7 +1218,7 @@ private fun VerticalScrollReader(
                             entryPath = block.entryPath,
                             caption = block.caption,
                             loadBitmap = onLoadIllustration,
-                            maxHeight = 460.dp,
+                            maxHeight = Dp.Unspecified,
                             secondaryTextColor = palette.secondaryText,
                             accentColor = palette.accent,
                             onOpenPreview = onOpenImagePreview
