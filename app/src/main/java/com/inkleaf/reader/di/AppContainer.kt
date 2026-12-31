@@ -1,11 +1,14 @@
 package com.inkleaf.reader.di
 
 import android.content.Context
+import com.inkleaf.reader.BuildConfig
 import com.inkleaf.reader.data.local.ReaderDatabase
 import com.inkleaf.reader.data.local.ReaderPreferences
+import com.inkleaf.reader.data.local.UpdatePreferences
 import com.inkleaf.reader.data.network.BookDownloader
 import com.inkleaf.reader.data.parser.BookParserFacade
 import com.inkleaf.reader.data.repository.BookRepository
+import com.inkleaf.reader.data.update.AppUpdateManager
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -21,6 +24,10 @@ class AppContainer(context: Context) {
 
     val readerPreferences: ReaderPreferences by lazy {
         ReaderPreferences(appContext)
+    }
+
+    val updatePreferences: UpdatePreferences by lazy {
+        UpdatePreferences(appContext)
     }
 
     private val okHttpClient: OkHttpClient by lazy {
@@ -49,6 +56,17 @@ class AppContainer(context: Context) {
             bookDao = database.bookDao(),
             parserFacade = parserFacade,
             downloader = bookDownloader
+        )
+    }
+
+    val appUpdateManager: AppUpdateManager by lazy {
+        AppUpdateManager(
+            client = okHttpClient,
+            cacheDir = appContext.cacheDir,
+            preferences = updatePreferences,
+            repository = BuildConfig.GITHUB_REPO,
+            currentVersionName = BuildConfig.VERSION_NAME,
+            currentVersionCode = BuildConfig.VERSION_CODE
         )
     }
 }

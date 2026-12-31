@@ -20,6 +20,30 @@
    - **无缝跨章节**：左右翻页滑至章节首尾自动无缝切换上一章末页/下一章首页；上下滚动到达章节首尾继续下拉/上拉即可跨章节跳转。
    - 支持目录跳转与字号、行距、翻页模式、纸白/羊皮纸/夜间主题设置。
 
+4. **内置检查更新与自动发版**
+   - 书架右上角菜单支持手动「检查更新」与「更新设置」，应用启动时支持每 6 小时静默自动检查一次。
+   - 默认读取 GitHub Releases 最新版本，支持配置可选的 **GitHub 加速前缀**（支持前缀拼接或 `{url}` 模板，兼顾国内网络），下载时校验 APK 文件头与 SHA-256 完整性，并通过 `FileProvider` 直接唤起系统安装器覆盖升级。
+
+## 自动签名发版（GitHub Actions）
+
+仓库已配置 [`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 语义化标签或在 Actions 页面手动触发即可自动跑单元测试、构建签名 Release APK、生成 `update.json` 并发布至 GitHub Releases。
+
+首次使用前，请在 GitHub 仓库 **Settings → Secrets and variables → Actions** 中配置以下 4 个 Secret（请与本地发版使用同一套 Keystore，确保手机端可直接覆盖安装不丢数据）：
+
+| Secret 名称 | 说明 |
+| :--- | :--- |
+| `ANDROID_KEYSTORE_BASE64` | Keystore 文件的 Base64 编码（`base64 -w 0 your.jks`） |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore 密码（`storePassword`） |
+| `ANDROID_KEY_ALIAS` | 密钥别名（`keyAlias`） |
+| `ANDROID_KEY_PASSWORD` | 密钥密码（`keyPassword`） |
+
+发版命令示例：
+
+```bash
+git tag v1.2.0
+git push origin v1.2.0
+```
+
 ## 项目结构
 
 ```text

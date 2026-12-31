@@ -14,6 +14,19 @@ val keystoreProperties = Properties().apply {
     }
 }
 
+val resolvedVersionCode = providers.gradleProperty("appVersionCode")
+    .orElse(providers.environmentVariable("APP_VERSION_CODE"))
+    .map { it.toInt() }
+    .getOrElse(2)
+
+val resolvedVersionName = providers.gradleProperty("appVersionName")
+    .orElse(providers.environmentVariable("APP_VERSION_NAME"))
+    .getOrElse("1.1.0")
+
+val resolvedGithubRepo = providers.gradleProperty("appGithubRepo")
+    .orElse(providers.environmentVariable("APP_GITHUB_REPO"))
+    .getOrElse("adrea/inkleaf-reader")
+
 android {
     namespace = "com.inkleaf.reader"
     compileSdk = 35
@@ -22,8 +35,10 @@ android {
         applicationId = "com.inkleaf.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
+
+        buildConfigField("String", "GITHUB_REPO", "\"$resolvedGithubRepo\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -67,6 +82,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -30,6 +31,8 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -70,7 +73,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.inkleaf.reader.BuildConfig
 import com.inkleaf.reader.data.local.BookWithProgress
+import com.inkleaf.reader.model.AppUpdateState
 import com.inkleaf.reader.model.BookFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -88,12 +93,20 @@ fun BookshelfScreen(
     val selectedFormat by viewModel.selectedFormat.collectAsStateWithLifecycle()
     val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
     val isImportingLocal by viewModel.isImportingLocal.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
+    val updateSettings by viewModel.updateSettings.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showDownloadDialog by remember { mutableStateOf(false) }
     var showImportSheet by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showUpdateSettingsDialog by remember { mutableStateOf(false) }
     var detailBook by remember { mutableStateOf<BookWithProgress?>(null) }
     var deleteCandidate by remember { mutableStateOf<BookWithProgress?>(null) }
+
+    val hasPendingUpdate = updateState is AppUpdateState.UpdateAvailable ||
+        updateState is AppUpdateState.ReadyToInstall
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -111,6 +124,10 @@ fun BookshelfScreen(
                 "application/octet-stream"
             )
         )
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.maybeAutoCheckForUpdate()
     }
 
     LaunchedEffect(Unit) {
@@ -140,6 +157,75 @@ fun BookshelfScreen(
                             imageVector = Icons.Rounded.FolderOpen,
                             contentDescription = "导入本地文件"
                         )
+                    }
+                    Box {
+                        IconButton(onClick = { showOverflowMenu = true }) {
+                            Box {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "更多选项"
+                                )
+                                if (hasPendingUpdate) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .align(Alignment.TopEnd)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.error)
+                                    )
+                                }
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            val checkLabel = when (val state = updateState) {
+                                is AppUpdateState.UpdateAvailable -> "发现新版本 v${state.release.versionName}"
+                                is AppUpdateState.ReadyToInstall -> "安装新版本 v${state.release.versionName}"
+                                else -> "检查更新（v${viewModel.currentAppVersion}）"
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = checkLabel,
+                                        color = if (hasPendingUpdate) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SystemUpdate,
+                                        contentDescription = null,
+                                        tint = if (hasPendingUpdate) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    viewModel.openUpdateDialogOrCheck()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("更新设置") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Settings,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showUpdateSettingsDialog = true
+                                }
+                            )
+                        }
                     }
                 }
             )
@@ -349,6 +435,35 @@ fun BookshelfScreen(
                     Text("取消")
                 }
             }
+        )
+    }
+
+    if (showUpdateDialog) {
+        AppUpdateDialog(
+            updateState = updateState,
+            currentVersion = viewModel.currentAppVersion,
+            mirrorPrefix = updateSettings.mirrorPrefix,
+            onDismiss = viewModel::dismissUpdateDialog,
+            onRetryCheck = { viewModel.checkForUpdate(manual = true) },
+            onStartDownload = viewModel::downloadUpdateApk,
+            onCancelDownload = viewModel::cancelUpdateDownload,
+            onIgnoreVersion = viewModel::ignoreUpdateVersion,
+            onOpenSettings = {
+                viewModel.dismissUpdateDialog()
+                showUpdateSettingsDialog = true
+            }
+        )
+    }
+
+    if (showUpdateSettingsDialog) {
+        UpdateSettingsDialog(
+            settings = updateSettings,
+            currentVersion = viewModel.currentAppVersion,
+            repository = BuildConfig.GITHUB_REPO,
+            onDismiss = { showUpdateSettingsDialog = false },
+            onToggleAutoCheck = viewModel::updateAutoCheckOnLaunch,
+            onSaveMirrorPrefix = viewModel::saveMirrorPrefix,
+            onCheckNow = { viewModel.checkForUpdate(manual = true) }
         )
     }
 }

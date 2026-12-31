@@ -100,7 +100,10 @@ class MainActivity : ComponentActivity() {
                     ) {
                         composable(ROUTE_BOOKSHELF) {
                             val bookshelfViewModel: BookshelfViewModel = viewModel(
-                                factory = BookshelfViewModel.provideFactory(container.bookRepository)
+                                factory = BookshelfViewModel.provideFactory(
+                                    repository = container.bookRepository,
+                                    appUpdateManager = container.appUpdateManager
+                                )
                             )
                             BookshelfScreen(
                                 viewModel = bookshelfViewModel,
