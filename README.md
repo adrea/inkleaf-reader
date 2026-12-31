@@ -49,54 +49,47 @@ git push origin v1.2.0
 
 ```text
 app/src/main/java/com/inkleaf/reader/
-├── MainActivity.kt                  # Compose Navigation 入口（书架 <-> 阅读器）
+├── MainActivity.kt                  # Compose Navigation 入口（书架 <-> 阅读器）与外部文件打开
 ├── ReaderApplication.kt             # Application 与手动依赖注入容器
-├── di/AppContainer.kt               # Room、OkHttp、Parser、Repository 装配
-├── model/                           # BookFormat, BookChapter, ReaderSettings, DownloadState 等领域模型
+├── di/AppContainer.kt               # Room、OkHttp、Parser、Repository、UpdateManager 装配
+├── model/                           # BookFormat, BookChapter, ReaderSettings, AppUpdateModels 等模型
 ├── data/
-│   ├── local/                       # Room Entity / DAO / Database / ReaderPreferences
+│   ├── local/                       # Room Entity / DAO / Database / ReaderPreferences / UpdatePreferences
 │   ├── network/BookDownloader.kt    # OkHttp 流式下载与进度/取消控制
-│   ├── parser/                      # CharsetDetector, TxtParser, EpubParser, ProgressCalculator
+│   ├── parser/                      # CharsetDetector, TxtParser, EpubParser, CbzParser, ProgressCalculator
+│   ├── update/                      # GitHub Releases 检查更新、镜像加速、SHA-256 校验与安装器
 │   └── repository/BookRepository.kt # 导入、下载、去重、章节加载、进度保存协调层
 └── ui/
-    ├── bookshelf/                   # BookshelfScreen, BookshelfViewModel, OnlineDownloadDialog
-    ├── reader/                      # ReaderScreen, ReaderViewModel（目录、设置、进度恢复）
+    ├── bookshelf/                   # BookshelfScreen, BookshelfViewModel, OnlineDownloadDialog, AppUpdateDialog
+    ├── reader/                      # ReaderScreen, ReaderViewModel, ComicReader（目录、设置、进度恢复）
     └── theme/                       # Material 3 主题与阅读器护眼配色
 ```
 
-## 构建与运行环境要求
+## 构建与运行
+
+### 环境要求
 
 - **Android Studio**：Ladybug (2024.2) 或更高版本
-- **JDK**：Java 17（项目 `.sdkmanrc` 固定为 `17.0.21.1+2-tem`）
+- **JDK**：Java 17
 - **Android SDK**：Compile SDK 35 / Min SDK 26 / Target SDK 35
-- **Gradle**：8.9（已生成完整 `gradlew` 与 `gradle/wrapper/gradle-wrapper.jar`）
+- **Gradle**：8.9（仓库已内置 Gradle Wrapper）
 
-### 独立隔离环境使用说明（不污染系统默认 JDK 8）
-
-本机已通过 SDKMAN! (`~/.sdkman`) 安装并固定了项目独立的构建工具链，同时系统默认 `java` 仍保持为 JDK 8 (`TencentKona-8.0.20-432`)，互不冲突：
-
-- **`.sdkmanrc`**：声明项目专属 `java=17.0.21.1+2-tem` 与 `gradle=8.9`
-- **`.local-env/android-sdk/`**：项目本地隔离的 Android SDK 35（由 `local.properties` 指向）
-- **`.local-env/gradle-home/`**：项目本地隔离的 Gradle 缓存目录
-- **`./run-gradle.sh`**：在独立子 Shell 中自动加载环境并运行 `./gradlew`，不修改当前 Shell 变量
-- **`source ./env.sh`**：仅在当前终端会话中激活项目专属的 JDK 17、Gradle 8.9 和 `ANDROID_HOME`
-
-常用命令：
+### 常用命令
 
 ```bash
-# 运行全部 JVM 单元测试（不污染当前 Shell 环境）
-./run-gradle.sh testDebugUnitTest
+# 运行全部 JVM 单元测试
+./gradlew testDebugUnitTest
 
 # 构建 Debug APK（输出至 app/build/outputs/apk/debug/app-debug.apk）
-./run-gradle.sh assembleDebug
+./gradlew assembleDebug
 
-# 构建已签名的 Release 正式包（输出至 app/build/outputs/apk/release/app-release.apk）
-./run-gradle.sh assembleRelease
+# 构建 Release APK（如需本地签名，可在根目录创建 keystore.properties，参考 app/build.gradle.kts）
+./gradlew assembleRelease
 ```
 
 ### Android Studio 打开方式
 
-1. 使用 Android Studio 打开项目根目录 `/data/prod/antigravity/inkleaf-reader`。
+1. 克隆仓库并使用 Android Studio 打开项目根目录。
 2. 等待 Gradle Sync 完成。
 3. 连接真机或启动 Android 8.0 (API 26)+ 模拟器，点击 **Run** 运行。
 
