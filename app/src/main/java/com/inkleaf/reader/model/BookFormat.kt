@@ -5,5 +5,6 @@ package com.inkleaf.reader.model
  */
 enum class BookFormat(val fileExtension: String, val displayLabel: String) {
     TXT("txt", "TXT"),
-    EPUB("epub", "EPUB")
+    EPUB("epub", "EPUB"),
+    CBZ("cbz", "CBZ")
 }

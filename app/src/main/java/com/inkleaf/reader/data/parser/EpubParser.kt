@@ -164,7 +164,7 @@ class EpubParser {
      * Filters out tiny solid-color seam artifacts (e.g. 720x1, 720x5, 720x14)
      * left over when webtoon strips are sliced at fixed pixel intervals.
      */
-    private fun isDegenerateSeamSliver(dims: ImageDimensionReader.Dimensions): Boolean {
+    internal fun isDegenerateSeamSliver(dims: ImageDimensionReader.Dimensions): Boolean {
         return dims.height in 1..MAX_DEGENERATE_SLIVER_HEIGHT_PX &&
             dims.width >= dims.height * DEGENERATE_SLIVER_MIN_ASPECT_RATIO
     }
@@ -175,7 +175,7 @@ class EpubParser {
      * exceeding Android's GL_MAX_TEXTURE_SIZE or shrinking to tiny ribbons.
      * Standard manga/book pages remain untouched as a single (0, 0) full-image entry.
      */
-    private fun computeVerticalTileSlices(dims: ImageDimensionReader.Dimensions?): List<Pair<Int, Int>> {
+    internal fun computeVerticalTileSlices(dims: ImageDimensionReader.Dimensions?): List<Pair<Int, Int>> {
         if (dims == null || dims.width <= 0 || dims.height <= 0) {
             return listOf(0 to 0)
         }

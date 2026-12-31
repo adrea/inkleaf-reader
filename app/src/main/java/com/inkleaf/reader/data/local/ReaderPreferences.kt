@@ -2,6 +2,7 @@ package com.inkleaf.reader.data.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.inkleaf.reader.model.ComicReadingDirection
 import com.inkleaf.reader.model.ReaderSettings
 import com.inkleaf.reader.model.ReaderTheme
 import com.inkleaf.reader.model.ReadingMode
@@ -10,7 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Persists reader typography, reading mode, and theme preferences using SharedPreferences.
+ * Persists reader typography, reading mode, comic paging direction, and theme preferences using SharedPreferences.
  */
 class ReaderPreferences(context: Context) {
     private val prefs: SharedPreferences =
@@ -41,6 +42,11 @@ class ReaderPreferences(context: Context) {
         _settings.value = _settings.value.copy(readingMode = mode)
     }
 
+    fun updateComicDirection(direction: ComicReadingDirection) {
+        prefs.edit().putString(KEY_COMIC_DIRECTION, direction.name).apply()
+        _settings.value = _settings.value.copy(comicDirection = direction)
+    }
+
     private fun loadSettings(): ReaderSettings {
         val fontSize = prefs.getFloat(KEY_FONT_SIZE, 18f).coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE)
         val lineHeight = prefs.getFloat(KEY_LINE_HEIGHT, 1.6f).coerceIn(1.2f, 2.2f)
@@ -54,11 +60,17 @@ class ReaderPreferences(context: Context) {
             ReadingMode.valueOf(modeName ?: ReadingMode.HORIZONTAL_PAGING.name)
         }.getOrDefault(ReadingMode.HORIZONTAL_PAGING)
 
+        val directionName = prefs.getString(KEY_COMIC_DIRECTION, ComicReadingDirection.LTR.name)
+        val comicDirection = runCatching {
+            ComicReadingDirection.valueOf(directionName ?: ComicReadingDirection.LTR.name)
+        }.getOrDefault(ComicReadingDirection.LTR)
+
         return ReaderSettings(
             fontSizeSp = fontSize,
             lineHeightMultiplier = lineHeight,
             theme = theme,
-            readingMode = readingMode
+            readingMode = readingMode,
+            comicDirection = comicDirection
         )
     }
 
@@ -68,6 +80,7 @@ class ReaderPreferences(context: Context) {
         private const val KEY_LINE_HEIGHT = "line_height_multiplier"
         private const val KEY_THEME = "reader_theme"
         private const val KEY_READING_MODE = "reading_mode"
+        private const val KEY_COMIC_DIRECTION = "comic_reading_direction"
         const val MIN_FONT_SIZE = 14f
         const val MAX_FONT_SIZE = 28f
     }

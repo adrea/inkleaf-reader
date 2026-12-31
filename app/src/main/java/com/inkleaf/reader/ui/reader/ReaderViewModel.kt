@@ -12,6 +12,7 @@ import com.inkleaf.reader.data.repository.BookRepository
 import com.inkleaf.reader.model.BookChapter
 import com.inkleaf.reader.model.ChapterBlock
 import com.inkleaf.reader.model.ComicPage
+import com.inkleaf.reader.model.ComicReadingDirection
 import com.inkleaf.reader.model.ReaderSettings
 import com.inkleaf.reader.model.ReaderTheme
 import com.inkleaf.reader.model.ReadingMode
@@ -465,6 +466,10 @@ class ReaderViewModel(
         } else {
             preferences.updateReadingMode(mode)
         }
+    }
+
+    fun updateComicDirection(direction: ComicReadingDirection) {
+        preferences.updateComicDirection(direction)
     }
 
     private fun computePercent(

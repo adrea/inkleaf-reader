@@ -18,11 +18,20 @@ enum class ReadingMode(val label: String) {
 }
 
 /**
+ * Horizontal paging direction for manga / comic books.
+ */
+enum class ComicReadingDirection(val label: String) {
+    LTR("从左到右"),
+    RTL("从右到左（日漫）")
+}
+
+/**
  * User-configurable typography and appearance settings for the reader.
  */
 data class ReaderSettings(
     val fontSizeSp: Float = 18f,
     val lineHeightMultiplier: Float = 1.6f,
     val theme: ReaderTheme = ReaderTheme.SEPIA,
-    val readingMode: ReadingMode = ReadingMode.HORIZONTAL_PAGING
+    val readingMode: ReadingMode = ReadingMode.HORIZONTAL_PAGING,
+    val comicDirection: ComicReadingDirection = ComicReadingDirection.LTR
 )

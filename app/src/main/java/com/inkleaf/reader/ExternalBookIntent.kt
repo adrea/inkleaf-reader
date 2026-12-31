@@ -47,7 +47,7 @@ object ExternalBookIntentParser {
                 if (streamUri != null) {
                     ExternalBookRequest.OpenFile(uri = streamUri, mimeType = intent.type)
                 } else {
-                    ExternalBookRequest.Unsupported("仅支持分享 TXT 或 EPUB 电子书文件")
+                    ExternalBookRequest.Unsupported("仅支持分享 TXT、EPUB 或 CBZ / ZIP 漫画文件")
                 }
             }
 

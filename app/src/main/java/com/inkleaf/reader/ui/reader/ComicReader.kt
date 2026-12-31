@@ -78,6 +78,7 @@ private sealed interface ComicImageState {
 fun ComicHorizontalReader(
     uiState: ReaderUiState,
     palette: ReaderPalette,
+    reverseLayout: Boolean,
     controlsVisible: Boolean,
     onToggleControls: () -> Unit,
     onHideControls: () -> Unit,
@@ -130,8 +131,25 @@ fun ComicHorizontalReader(
         }
     }
 
+    val navigatePrevious: () -> Unit = {
+        if (controlsVisible) {
+            onHideControls()
+        } else if (pagerState.currentPage > 0) {
+            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+        }
+    }
+
+    val navigateNext: () -> Unit = {
+        if (controlsVisible) {
+            onHideControls()
+        } else if (pagerState.currentPage < pages.lastIndex) {
+            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+        }
+    }
+
     HorizontalPager(
         state = pagerState,
+        reverseLayout = reverseLayout,
         beyondViewportPageCount = 1,
         userScrollEnabled = !isCurrentPageZoomed,
         modifier = Modifier
@@ -146,26 +164,15 @@ fun ComicHorizontalReader(
             isActivePage = isActivePage,
             palette = palette,
             controlsVisible = controlsVisible,
+            reverseLayout = reverseLayout,
             onLoadComicPage = onLoadComicPage,
             onZoomStateChanged = { zoomed ->
                 if (isActivePage) {
                     isCurrentPageZoomed = zoomed
                 }
             },
-            onTapPrevious = {
-                if (controlsVisible) {
-                    onHideControls()
-                } else if (pagerState.currentPage > 0) {
-                    scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
-                }
-            },
-            onTapNext = {
-                if (controlsVisible) {
-                    onHideControls()
-                } else if (pagerState.currentPage < pages.lastIndex) {
-                    scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
-                }
-            },
+            onTapLeft = if (reverseLayout) navigateNext else navigatePrevious,
+            onTapRight = if (reverseLayout) navigatePrevious else navigateNext,
             onToggleControls = onToggleControls
         )
     }
@@ -177,10 +184,11 @@ private fun ZoomableComicPage(
     isActivePage: Boolean,
     palette: ReaderPalette,
     controlsVisible: Boolean,
+    reverseLayout: Boolean,
     onLoadComicPage: suspend (ComicPage) -> Bitmap?,
     onZoomStateChanged: (Boolean) -> Unit,
-    onTapPrevious: () -> Unit,
-    onTapNext: () -> Unit,
+    onTapLeft: () -> Unit,
+    onTapRight: () -> Unit,
     onToggleControls: () -> Unit
 ) {
     val loadState by produceState<ComicImageState>(
@@ -207,7 +215,7 @@ private fun ZoomableComicPage(
         modifier = Modifier
             .fillMaxSize()
             .onSizeChanged { containerSize = it }
-            .pointerInput(page.cacheKey, controlsVisible) {
+            .pointerInput(page.cacheKey, controlsVisible, reverseLayout) {
                 detectTapGestures(
                     onDoubleTap = { tapOffset ->
                         if (loadState !is ComicImageState.Loaded) return@detectTapGestures
@@ -238,8 +246,8 @@ private fun ZoomableComicPage(
                             val width = size.width.toFloat().coerceAtLeast(1f)
                             val ratio = tapOffset.x / width
                             when {
-                                ratio < 0.28f -> onTapPrevious()
-                                ratio > 0.72f -> onTapNext()
+                                ratio < 0.28f -> onTapLeft()
+                                ratio > 0.72f -> onTapRight()
                                 else -> onToggleControls()
                             }
                         }

@@ -15,7 +15,8 @@ import java.util.zip.ZipFile
  */
 class BookParserFacade(
     private val txtParser: TxtParser = TxtParser(),
-    private val epubParser: EpubParser = EpubParser()
+    private val epubParser: EpubParser = EpubParser(),
+    private val cbzParser: CbzParser = CbzParser(epubParser)
 ) {
     fun detectFormat(
         file: File,
@@ -27,11 +28,22 @@ class BookParserFacade(
         }
 
         val lowerName = (fileNameHint ?: file.name).lowercase(Locale.ROOT)
+        val lowerMime = mimeTypeHint?.lowercase(Locale.ROOT).orEmpty()
+
+        if (isZipArchive(file)) {
+            if (cbzParser.containsComicImages(file)) {
+                return BookFormat.CBZ
+            }
+            // ZIP archive without EPUB container and without comic images is unsupported
+            return null
+        }
+
         if (lowerName.endsWith(".epub")) return BookFormat.EPUB
+        if (lowerName.endsWith(".cbz")) return BookFormat.CBZ
         if (lowerName.endsWith(".txt")) return BookFormat.TXT
 
-        val lowerMime = mimeTypeHint?.lowercase(Locale.ROOT).orEmpty()
         if (lowerMime.contains("epub")) return BookFormat.EPUB
+        if (lowerMime.contains("cbz") || lowerMime.contains("comicbook+zip")) return BookFormat.CBZ
         if (lowerMime.startsWith("text/plain")) return BookFormat.TXT
 
         // If it's not a binary ZIP/PDF/image and looks like readable text, allow TXT fallback
@@ -45,6 +57,7 @@ class BookParserFacade(
         return when (format) {
             BookFormat.TXT -> txtParser.parseMetadata(file, fallbackTitle)
             BookFormat.EPUB -> epubParser.parseMetadata(file, fallbackTitle)
+            BookFormat.CBZ -> cbzParser.parseMetadata(file, fallbackTitle)
         }
     }
 
@@ -52,6 +65,7 @@ class BookParserFacade(
         return when (format) {
             BookFormat.TXT -> txtParser.parseChapters(file)
             BookFormat.EPUB -> epubParser.parseChapters(file)
+            BookFormat.CBZ -> cbzParser.parseChapters(file)
         }
     }
 
@@ -59,6 +73,7 @@ class BookParserFacade(
         return when (format) {
             BookFormat.TXT -> txtParser.loadChapterParagraphs(file, chapter)
             BookFormat.EPUB -> epubParser.loadChapterParagraphs(file, chapter)
+            BookFormat.CBZ -> emptyList()
         }
     }
 
@@ -66,6 +81,7 @@ class BookParserFacade(
         return when (format) {
             BookFormat.TXT -> txtParser.loadChapterBlocks(file, chapter)
             BookFormat.EPUB -> epubParser.loadChapterBlocks(file, chapter)
+            BookFormat.CBZ -> cbzParser.loadChapterBlocks(chapter)
         }
     }
 
@@ -73,6 +89,7 @@ class BookParserFacade(
         return when (format) {
             BookFormat.TXT -> emptyList()
             BookFormat.EPUB -> epubParser.loadComicPages(file, chapters)
+            BookFormat.CBZ -> cbzParser.loadComicPages(file, chapters)
         }
     }
 
@@ -80,18 +97,22 @@ class BookParserFacade(
         return when (format) {
             BookFormat.TXT -> null
             BookFormat.EPUB -> epubParser.loadImageBytes(file, entryPath)
+            BookFormat.CBZ -> cbzParser.loadImageBytes(file, entryPath)
         }
     }
 
-    private fun isZipEpub(file: File): Boolean {
+    private fun isZipArchive(file: File): Boolean {
         if (!file.exists() || file.length() < 4) return false
         val header = ByteArray(4)
         file.inputStream().use { if (it.read(header) < 4) return false }
-        val isZipMagic = header[0] == 0x50.toByte() &&
+        return header[0] == 0x50.toByte() &&
             header[1] == 0x4B.toByte() &&
             header[2] == 0x03.toByte() &&
             header[3] == 0x04.toByte()
-        if (!isZipMagic) return false
+    }
+
+    private fun isZipEpub(file: File): Boolean {
+        if (!isZipArchive(file)) return false
 
         return runCatching {
             ZipFile(file).use { zip ->

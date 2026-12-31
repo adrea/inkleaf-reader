@@ -88,6 +88,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.inkleaf.reader.data.local.ReaderPreferences
 import com.inkleaf.reader.model.ChapterBlock
+import com.inkleaf.reader.model.ComicReadingDirection
 import com.inkleaf.reader.model.ReaderSettings
 import com.inkleaf.reader.model.ReaderTheme
 import com.inkleaf.reader.model.ReadingMode
@@ -164,6 +165,7 @@ fun ReaderScreen(
                                     ComicHorizontalReader(
                                         uiState = uiState,
                                         palette = palette,
+                                        reverseLayout = settings.comicDirection == ComicReadingDirection.RTL,
                                         controlsVisible = showControls,
                                         onToggleControls = { showControls = !showControls },
                                         onHideControls = { showControls = false },
@@ -608,11 +610,29 @@ fun ReaderScreen(
                         }
                     }
                 } else {
+                    if (activeReadingMode == ReadingMode.HORIZONTAL_PAGING) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "漫画翻页方向",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ComicReadingDirection.entries.forEach { direction ->
+                                    FilterChip(
+                                        selected = settings.comicDirection == direction,
+                                        onClick = { viewModel.updateComicDirection(direction) },
+                                        label = { Text(direction.label) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Text(
                         text = if (uiState.isWebtoonComic) {
                             "当前为条漫阅读模式：已自动适配无缝上下长图滚动，支持双击放大，也可切换左右翻页。"
                         } else {
-                            "当前为漫画阅读模式：支持双指缩放、双击放大，可切换左右翻页或上下条漫滚动。"
+                            "当前为漫画阅读模式：支持双指缩放、双击放大，可切换左右翻页（支持日漫右到左）或上下条漫滚动。"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

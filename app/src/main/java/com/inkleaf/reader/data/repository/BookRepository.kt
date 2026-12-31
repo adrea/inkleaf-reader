@@ -382,7 +382,7 @@ class BookRepository(
         reuseExisting: Boolean
     ): BookImportOutcome = importMutex.withLock {
         val format = parserFacade.detectFormat(tempFile, fileNameHint, mimeTypeHint)
-            ?: throw IllegalArgumentException("仅支持导入 TXT 或 EPUB 格式文件")
+            ?: throw IllegalArgumentException("仅支持导入 TXT、EPUB 或 CBZ / ZIP 漫画包文件")
 
         val hash = computeSha256(tempFile)
         val duplicate = bookDao.findByHash(hash)

@@ -78,7 +78,7 @@ fun OnlineDownloadDialog(
                 OutlinedTextField(
                     value = urlInput,
                     onValueChange = { urlInput = it },
-                    label = { Text("书籍下载链接 (TXT / EPUB)") },
+                    label = { Text("书籍下载链接 (TXT / EPUB / CBZ / ZIP)") },
                     placeholder = { Text("https://example.com/book.epub") },
                     singleLine = true,
                     enabled = !isBusy,

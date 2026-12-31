@@ -121,6 +121,10 @@ fun BookshelfScreen(
             arrayOf(
                 "text/plain",
                 "application/epub+zip",
+                "application/vnd.comicbook+zip",
+                "application/x-cbz",
+                "application/zip",
+                "application/x-zip-compressed",
                 "application/octet-stream"
             )
         )
@@ -299,6 +303,15 @@ fun BookshelfScreen(
                     },
                     label = { Text("EPUB") }
                 )
+                FilterChip(
+                    selected = selectedFormat == BookFormat.CBZ,
+                    onClick = {
+                        viewModel.onFormatFilterChange(
+                            if (selectedFormat == BookFormat.CBZ) null else BookFormat.CBZ
+                        )
+                    },
+                    label = { Text("CBZ") }
+                )
             }
 
             if (books.isEmpty()) {
@@ -340,8 +353,8 @@ fun BookshelfScreen(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                 )
                 ListItem(
-                    headlineContent = { Text("导入本地 TXT / EPUB 文件") },
-                    supportingContent = { Text("从手机存储中选择本地电子书文件") },
+                    headlineContent = { Text("导入本地 TXT / EPUB / CBZ / ZIP") },
+                    supportingContent = { Text("从手机存储中选择电子书或漫画压缩包") },
                     leadingContent = {
                         Icon(imageVector = Icons.Rounded.FolderOpen, contentDescription = null)
                     },
@@ -627,15 +640,15 @@ private fun BookCoverThumbnail(
             modifier = coverModifier
         )
     } else {
-        val bgColor = if (format == BookFormat.EPUB) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
+        val bgColor = when (format) {
+            BookFormat.EPUB -> MaterialTheme.colorScheme.primaryContainer
+            BookFormat.CBZ -> MaterialTheme.colorScheme.secondaryContainer
+            BookFormat.TXT -> MaterialTheme.colorScheme.surfaceVariant
         }
-        val fgColor = if (format == BookFormat.EPUB) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+        val fgColor = when (format) {
+            BookFormat.EPUB -> MaterialTheme.colorScheme.onPrimaryContainer
+            BookFormat.CBZ -> MaterialTheme.colorScheme.onSecondaryContainer
+            BookFormat.TXT -> MaterialTheme.colorScheme.onSurfaceVariant
         }
 
         Box(
@@ -704,7 +717,7 @@ private fun EmptyBookshelfState(
             text = if (hasFilter) {
                 "尝试调整搜索关键词或格式筛选条件"
             } else {
-                "支持导入本地 TXT / EPUB 文件，或直接通过链接下载并导入在线书籍"
+                "支持导入本地 TXT / EPUB / CBZ / ZIP 文件，或直接通过链接下载并导入在线书籍"
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
